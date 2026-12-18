@@ -1,5 +1,35 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import "@fontsource/roboto/latin-400.css";
+import "@fontsource/roboto/latin-500.css";
+import "@fontsource/roboto-mono/latin-400.css";
+import {
+  MonitorPlay,
+  CircleCheck,
+  MessageSquare,
+  Settings,
+  Moon,
+  Video,
+  Server,
+  Radio,
+  Play,
+  Shield,
+  Lock,
+  Volume2,
+  Gauge,
+  Bell,
+  EyeOff,
+  Wifi,
+  Download,
+  LogOut,
+  Activity,
+  Timer,
+  RadioTower,
+  MonitorOff,
+  Sun,
+  Square,
+  CircleDot,
+} from "lucide-react";
 import "./style.css";
 type Data = {
   chat: { user: string; text: string; platform: string }[];
@@ -8,6 +38,15 @@ type Data = {
   role: string;
   simulation: boolean;
   scenes: string[];
+  direct: boolean;
+  profiles: {
+    id: string;
+    width: number;
+    height: number;
+    kbps: number;
+    fps: number;
+    targets: string[];
+  }[];
   delay: number;
   free: number;
 };
@@ -26,7 +65,10 @@ const labels: Record<string, string> = {
 function Logo() {
   return (
     <h2>
-      <i>▮▏▮</i> ueStreamHub
+      <i>
+        <CircleDot size={22} />
+      </i>{" "}
+      ueStreamHub
     </h2>
   );
 }
@@ -38,6 +80,21 @@ function App() {
     [lite, light] = useState(false),
     [theme, choose] = useState(localStorage.theme || "Auto"),
     [stale, offline] = useState(false);
+  const [page, navigate] = useState(0),
+    [choice, pick] = useState(""),
+    [still, frame] = useState(""),
+    [last, taken] = useState(""),
+    [time, clock] = useState(new Date());
+  const scene = choice || data?.scenes[0] || "";
+  const canPreview =
+    data &&
+    ["OWNER", "PRODUCER"].includes(data.role) &&
+    !data.state.privacy &&
+    !data.state.safe &&
+    !stale &&
+    !lite &&
+    page === 0;
+  const obsMode = data && !data.simulation && !data.direct;
   const request = async (path: string, body?: object) => {
     const r = await fetch("/api/" + path, {
       method: body ? "POST" : "GET",
@@ -95,6 +152,52 @@ function App() {
       image("");
     };
   }, [key, lite]);
+  useEffect(() => {
+    const t = setInterval(() => clock(new Date()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  useEffect(() => {
+    if (
+      !key ||
+      !canPreview ||
+      (obsMode ? !scene : !data?.state.armed || data?.state.outage)
+    )
+      return;
+    let active = true,
+      url = "",
+      timer: number;
+    async function read() {
+      try {
+        const blob = await (
+          await (obsMode
+            ? request("scene-preview", { name: scene })
+            : request("preview/input"))
+        ).blob();
+        if (!active) return;
+        URL.revokeObjectURL(url);
+        url = URL.createObjectURL(blob);
+        frame(url);
+      } catch {
+        if (active) frame("");
+      }
+      if (active) timer = window.setTimeout(read, 2100);
+    }
+    read();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      URL.revokeObjectURL(url);
+      frame("");
+    };
+  }, [
+    key,
+    canPreview,
+    scene,
+    obsMode,
+    data?.state.armed,
+    data?.state.outage,
+    data?.state.generation,
+  ]);
   const night =
     theme === "Nacht" ||
     (theme === "Auto" &&
@@ -147,6 +250,12 @@ function App() {
         await request("control/" + action, { generation: s.generation, name })
       ).json();
       set((old) => old && { ...old, state });
+      if (action === "scene")
+        taken(name + " · " + new Date().toLocaleTimeString("de-DE"));
+      else if (action !== "lock" && action !== "unlock") {
+        image("");
+        frame("");
+      }
       error("");
     } catch {
       error("Befehl nicht bestätigt. Serverstatus prüfen.");
@@ -170,237 +279,486 @@ function App() {
       error("Abruf fehlgeschlagen.");
     }
   };
-  const button = (a: string, t: string, cls = "") => (
-    <button
-      className={cls}
-      disabled={stale && !["privacy", "dump", "stop"].includes(a)}
-      onClick={() => command(a)}
-    >
-      {t}
-    </button>
+  const active = !!s.armed,
+    blocked = !!s.privacy || !!s.safe;
+  const source = sim
+    ? "Testsignal"
+    : data.direct
+      ? "SRT direkt"
+      : m.scene || "OBS getrennt";
+  const first = m["profile-" + data.profiles[0].id];
+  const canTake =
+    prod && obsMode && !blocked && !s.locked && !stale && !!scene && !!m.scene;
+  const panel = (i: number) => {
+    navigate(i);
+    window.scrollTo(0, 0);
+  };
+  const cta =
+    admin &&
+    (active ? (
+      <button className="stop" onClick={() => command("stop")}>
+        <Square size={15} />
+        Stopp
+      </button>
+    ) : (
+      <button
+        className="primary"
+        disabled={!!s.privacy || stale}
+        onClick={() => command("start")}
+      >
+        <Radio />
+        {sim ? "Test starten" : "Senden starten"}
+      </button>
+    ));
+  const protection = mod && (
+    <div className="flex protection">
+      <button onClick={() => command("privacy")} disabled={!!s.privacy}>
+        <EyeOff />
+        Privacy
+      </button>
+      <button className="danger" onClick={() => command("dump")}>
+        <Shield />
+        Emergency Dump
+      </button>
+      {admin && !!s.privacy && (
+        <button disabled={stale} onClick={() => command("release")}>
+          Privacy freigeben
+        </button>
+      )}
+    </div>
   );
+  const profilesView = (
+    <section>
+      <h3>
+        <Gauge />
+        Ausgabeprofile
+      </h3>
+      {data.profiles.map((p) => {
+        const out = m["profile-" + p.id];
+        return (
+          <article key={p.id}>
+            <div className="line">
+              <b>{p.id}</b>
+              <span>{labels[out?.mode] || "Bereit"}</span>
+            </div>
+            <div className="line">
+              <small>
+                {p.width} × {p.height} · {p.fps} fps
+              </small>
+              <code>{out?.kbps ?? "—"} kbit/s</code>
+            </div>
+            <progress max={data.delay || 1} value={out?.buffer || 0} />
+            <small>
+              Puffer · {out?.buffer || 0} Segmente · {data.delay} s Soll
+            </small>
+          </article>
+        );
+      })}
+    </section>
+  );
+  const network = (
+    <section>
+      <h3>
+        <Wifi />
+        SRT · Cloud → Server
+      </h3>
+      <div className="line">
+        <small>Eingang</small>
+        <code>
+          {sim
+            ? "Simulation"
+            : m.camera_bps
+              ? (m.camera_bps / 1e6).toFixed(2) + " Mbit/s"
+              : "—"}
+        </code>
+      </div>
+      {["received", "sent", "received_loss", "received_retrans"].map((k, i) => (
+        <div className="line" key={k}>
+          <small>
+            {
+              [
+                "RX-Pakete",
+                "TX-Pakete",
+                "Verlustmeldungen",
+                "Erneut empfangen",
+              ][i]
+            }
+          </small>
+          <code>
+            {m.srt?.["srt_conns_packets_" + k]?.toLocaleString("de-DE") ?? "—"}
+          </code>
+        </div>
+      ))}
+      <div className="line">
+        <small>Speicher frei</small>
+        <code>{(data.free / 1024).toFixed(1)} GiB</code>
+      </div>
+    </section>
+  );
+  const targets = data.profiles.flatMap((p) => p.targets);
+  const events = [
+    stale && "Status veraltet",
+    s.privacy && "Privacy gesperrt",
+    s.safe && "Safe Mode aktiv",
+    s.outage && "Testsignal unterbrochen",
+    s.locked && "Szenen gesperrt",
+    active && first?.mode === "backup" && "Ersatzbild auf Sendestrecke",
+    !sim && !data.direct && !m.camera && "Kein stabiler Kameraeingang",
+    !targets.length && "Kein Ziel eingerichtet",
+    m.disk_error && "Aufnahmefehler",
+    m.audit_error && "Protokollfehler",
+    ...targets
+      .filter((t) => ["retry", "congested"].includes(m[t]?.status))
+      .map((t) => t + " · " + labels[m[t].status]),
+  ].filter(Boolean);
+  const outputs = (
+    <section>
+      <h3>
+        <RadioTower />
+        Ausgabeziele
+      </h3>
+      {!targets.length && <p>Keine Ziele konfiguriert</p>}
+      {targets.map((t) => {
+        const w = m[t];
+        return (
+          <article key={t}>
+            <div className="line">
+              <b>{t}</b>
+              <span className={w?.status === "feeding" ? "ok" : ""}>
+                {labels[w?.status] || "Bereit"}
+              </span>
+            </div>
+            <div className="line">
+              <small>
+                {data.profiles.find((p) => p.targets.includes(t))?.id}
+              </small>
+              <code>{w?.bytes ? (w.bytes / 1e6).toFixed(1) + " MB" : "—"}</code>
+            </div>
+            {!!w?.reconnects && <small>Neustarts · {w.reconnects}</small>}
+          </article>
+        );
+      })}
+      <small>
+        {sim
+          ? "Lokale Testdateien"
+          : "Übergabe an FFmpeg · kein bestätigter Plattformstatus"}
+      </small>
+    </section>
+  );
+  const alerts = (
+    <section>
+      <h3>
+        <Bell />
+        Meldungen
+      </h3>
+      {events.length ? (
+        events.map((e) => (
+          <article key={String(e)} className="notice">
+            {String(e)}
+          </article>
+        ))
+      ) : (
+        <small>Keine aktiven Warnungen</small>
+      )}
+    </section>
+  );
+  const display = (pre: boolean) => {
+    const url = pre ? still : img;
+    const caption = pre
+      ? obsMode
+        ? scene
+        : source
+      : labels[first?.mode] || "Bereit";
+    return (
+      <section className={"screen " + (pre ? "preview" : "program")}>
+        <div className="line">
+          <h4>
+            <em />
+            {pre ? "Vorschau" : "Programm"}
+          </h4>
+          <small>{caption}</small>
+        </div>
+        <div className="monitor">
+          {!lite &&
+          !stale &&
+          !s.privacy &&
+          url &&
+          (pre ? canPreview : active) ? (
+            <img src={url} alt={pre ? "Vorschau" : "Programm"} />
+          ) : (
+            <>
+              <MonitorOff size={28} />
+              <span>
+                {stale
+                  ? "Verbindung verloren"
+                  : s.privacy
+                    ? "Privacy aktiv"
+                    : lite
+                      ? "Bild aus"
+                      : pre && !prod
+                        ? "Zugriff eingeschränkt"
+                        : !active && (!pre || !obsMode)
+                          ? "Standby"
+                          : pre && s.outage
+                            ? "Signal fehlt"
+                            : "Kein Bild"}
+              </span>
+            </>
+          )}
+        </div>
+        <div className="line">
+          <small>
+            {pre
+              ? obsMode
+                ? "OBS-Szene"
+                : "Vor Verzögerung"
+              : "Profil 1 · Stichprobe"}
+          </small>
+          {pre ? (
+            <button onClick={() => light(!lite)}>
+              {lite ? "Bilder an" : "Bilder aus"}
+            </button>
+          ) : (
+            mod && (
+              <button
+                disabled={!active || blocked || stale}
+                onClick={() => blob(false)}
+              >
+                <Volume2 />
+                Tonprobe
+              </button>
+            )
+          )}
+        </div>
+      </section>
+    );
+  };
   return (
-    <div className={night ? "night" : ""}>
+    <div className={night ? "night shell" : "shell"}>
+      <nav>
+        <i>
+          <CircleDot size={22} />
+        </i>
+        {[MonitorPlay, CircleCheck, MessageSquare, Settings].map((Icon, i) => (
+          <button
+            key={i}
+            aria-current={page === i ? "page" : undefined}
+            onClick={() => panel(i)}
+          >
+            <span>
+              <Icon size={22} />
+            </span>
+            {["Regie", "Status", "Chat", "Einstellungen"][i]}
+          </button>
+        ))}
+        <button
+          aria-label="Nachtmodus wechseln"
+          className="theme"
+          onClick={() => {
+            localStorage.theme = night ? "Dunkel" : "Nacht";
+            choose(localStorage.theme);
+          }}
+        >
+          {night ? <Sun /> : <Moon />}
+        </button>
+      </nav>
       <main>
         <header>
-          <Logo />
-          <aside>
-            {sim ? "Simulation" : "Sendebetrieb"} · {r}
-          </aside>
-          <select
-            aria-label="Farbschema"
-            value={theme}
-            onChange={(e) => {
-              localStorage.theme = e.target.value;
-              choose(e.target.value);
-            }}
-          >
-            {["Auto", "Dunkel", "Nacht"].map((t) => (
-              <option key={t}>{t}</option>
-            ))}
-          </select>
-          <button
-            onClick={() => {
-              setKey("");
-              set(undefined);
-            }}
-          >
-            Abmelden
-          </button>
+          <h2>ueStreamHub</h2>
+          <small>
+            {["Regie", "Status", "Multi-Chat", "Einstellungen"][page]}
+          </small>
+          {sim && <b className="amber">Simulation</b>}
+          <span className="chip">
+            <Video />
+            {source}
+          </span>
+          <span className={stale ? "stop chip" : "online chip"}>
+            <Server />
+            {stale ? "Getrennt" : "Server"}
+          </span>
+          <code>{time.toLocaleTimeString("de-DE")}</code>
+          {cta}
         </header>
-        <div className="title">
-          <h1>Regie</h1>
-          <strong>
-            {stale
-              ? "Verbindung verloren"
-              : s.privacy
-                ? "Privacy gesperrt"
-                : s.armed
-                  ? s.safe
-                    ? "Safe Mode"
-                    : "Ausgabe läuft · lokal"
-                  : "Standby"}
-          </strong>
-          {admin &&
-            (s.armed
-              ? button("stop", "Stopp", "red")
-              : !s.privacy &&
-                button(
-                  "start",
-                  sim ? "Test starten" : "Senden starten",
-                  "primary",
-                ))}
-        </div>
         {(err || stale) && (
           <p role="alert">
-            {stale ? "Keine aktuellen Daten · Steuerung nicht bestätigt" : err}
+            {stale ? "Verbindung verloren · Befehle nicht bestätigt" : err}
           </p>
         )}
-        <div className="grid">
-          <section>
-            <div className="row">
-              <h3>Programmausgang</h3>
-              <button onClick={() => light(!lite)}>
-                {lite ? "Vorschau an" : "Daten sparen"}
-              </button>
-            </div>
-            {!lite && (
-              <div className="monitor">
-                {img && !s.privacy && s.armed && !stale ? (
-                  <img src={img} alt="Letzte Programm-Stichprobe" />
-                ) : (
-                  <span>
-                    {s.privacy
-                      ? "Privacy aktiv"
-                      : s.armed
-                        ? "Warte auf Bild"
-                        : "Keine Ausgabe"}
-                  </span>
-                )}
-              </div>
-            )}
-            <div className="row">
-              <small>Vorschau alle 2 s · Profil 1</small>
-              {mod && !!s.armed && !s.privacy && (
-                <button onClick={() => blob(false)}>Tonprobe · 1 s</button>
-              )}
-            </div>
-          </section>
-          <section>
-            <h3>Steuerung</h3>
-            {mod && (
-              <div className="controls">
-                {button("privacy", "Privacy")}
-                {button("dump", "Emergency Dump", "red")}
-                {admin && !!s.privacy && button("release", "Privacy freigeben")}
-                {prod && (
-                  <>
-                    {button(
-                      s.locked ? "unlock" : "lock",
-                      s.locked ? "Sperre lösen" : "Szenen sperren",
-                    )}
-                    {button(
-                      s.safe ? "normal" : "safe",
-                      s.safe ? "Normalbetrieb" : "Safe Mode",
-                    )}
-                  </>
-                )}
-              </div>
-            )}
-            {sim ? (
-              <>
-                <h4>Verbindungstest</h4>
-                {prod &&
-                  button(
-                    s.outage ? "restore" : "outage",
-                    s.outage ? "Signal wiederherstellen" : "Ausfall simulieren",
+        {page !== 0 && protection}
+        {page === 0 && (
+          <div className="desk">
+            <div className="board">
+              <div className="switcher">
+                {display(true)}
+                <div className="bridge">
+                  {obsMode ? (
+                    <button
+                      className="take"
+                      disabled={!canTake}
+                      onClick={() => command("scene", scene)}
+                    >
+                      <Play fill="currentColor" />
+                      TAKE
+                    </button>
+                  ) : (
+                    <div className="delay">
+                      <Timer />
+                      <b>{data.delay} s</b>
+                      <small>Verzögerung</small>
+                    </div>
                   )}
-                <p>
-                  Lokales Testbild und Testton. Keine Übertragung an
-                  Plattformen.
-                </p>
-              </>
-            ) : (
-              <>
-                <h4>OBS · {m.scene || "Nicht verbunden"}</h4>
-                {prod &&
-                  data.scenes.map((n) => (
+                  {prod && obsMode && (
+                    <button
+                      disabled={stale}
+                      onClick={() => command(s.locked ? "unlock" : "lock")}
+                    >
+                      <Lock />
+                      {s.locked ? "Freigeben" : "Sperren"}
+                    </button>
+                  )}
+                  {last && <small>{last}</small>}
+                </div>
+                {display(false)}
+              </div>
+              {obsMode && prod && (
+                <div className="flex scenes">
+                  {data.scenes.map((n) => (
                     <button
                       key={n}
-                      disabled={!!(s.locked || s.privacy || s.safe || stale)}
-                      onClick={() => command("scene", n)}
+                      aria-pressed={scene === n}
+                      onClick={() => {
+                        if (scene !== n) {
+                          frame("");
+                          pick(n);
+                        }
+                      }}
                     >
+                      {scene === n && <CircleCheck />}
                       {n}
                     </button>
                   ))}
-              </>
-            )}
-            <h4>Speicher frei</h4>
-            <b>{(data.free / 1024).toFixed(1)} GiB</b>
-          </section>
-        </div>
-        <div className="grid">
-          <section>
-            <h3>Ausgabeprofile · {data.delay} s Soll-Verzögerung</h3>
-            {profiles.map((k) => {
-              const p = m[k];
-              return (
-                <article key={k}>
-                  <div className="row">
-                    <b>{k.slice(8)}</b>
-                    <strong>{labels[p.mode]}</strong>
-                  </div>
-                  <progress max={data.delay || 1} value={p.buffer || 0} />
-                  <small>
-                    {p.kbps ?? 0} kbit/s TS · {p.buffer ?? 0} Segmente ·{" "}
-                    {p.targets ?? 0} Ziele
-                  </small>
-                </article>
-              );
-            })}
-            {Object.keys(m)
-              .filter((k) => m[k]?.status)
-              .map((k) => (
-                <div key={k} className="row">
-                  <b>{k}</b>
-                  <small>
-                    {labels[m[k].status]} · {m[k].reconnects ?? 0} Neustarts
-                  </small>
                 </div>
-              ))}
-          </section>
-          <section>
-            <h3>SRT · Cloud → Server</h3>
-            <div className="row">
-              <small>Kamera · Transport</small>
-              <b>
-                {sim
-                  ? "Testmodus"
-                  : m.camera_bps
-                    ? (m.camera_bps / 1e6).toFixed(2) + " Mbit/s"
-                    : "Kein Messwert"}
-              </b>
+              )}
+              <div className="tools">
+                {protection}
+                <div className="flex">
+                  {prod && (
+                    <button
+                      disabled={stale}
+                      aria-pressed={!!s.safe}
+                      onClick={() => command(s.safe ? "normal" : "safe")}
+                    >
+                      {s.safe ? "Normalbetrieb" : "Safe Mode"}
+                    </button>
+                  )}
+                  {sim && prod && (
+                    <button
+                      disabled={stale}
+                      onClick={() => command(s.outage ? "restore" : "outage")}
+                    >
+                      <Activity />
+                      {s.outage
+                        ? "Signal wiederherstellen"
+                        : "Ausfall simulieren"}
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="pair">
+                {profilesView}
+                {network}
+              </div>
             </div>
-            {!sim && !m.camera && <p>Warte auf stabilen Kameraeingang.</p>}
-            {["received", "sent", "received_loss", "received_retrans"].map(
-              (k, i) => (
-                <div key={k} className="row">
-                  <small>
-                    {
-                      [
-                        "RX-Pakete",
-                        "TX-Pakete",
-                        "Verlustmeldungen",
-                        "Erneut empfangen",
-                      ][i]
-                    }
-                  </small>
-                  <b>
-                    {m.srt?.["srt_conns_packets_" + k]?.toLocaleString(
-                      "de-DE",
-                    ) ?? "—"}
-                  </b>
-                </div>
-              ),
-            )}
-            {admin && (
-              <button onClick={() => blob(true)}>Diagnose exportieren</button>
-            )}
-          </section>
-        </div>
-        {!sim && (
+            <aside>
+              {outputs}
+              {alerts}
+            </aside>
+          </div>
+        )}
+        {page === 1 && (
+          <div className="pair">
+            {network}
+            {profilesView}
+            {outputs}
+            {alerts}
+          </div>
+        )}
+        {page === 2 && (
           <section>
-            <h3>Multi-Chat</h3>
+            <h3>
+              <MessageSquare />
+              Multi-Chat
+            </h3>
             <small>
               Twitch · {m.twitch_chat || "Inaktiv"} &nbsp; YouTube ·{" "}
               {m.youtube_chat || "Inaktiv"}
             </small>
-            <div style={{ maxHeight: 320, overflow: "auto" }}>
-              {[...data.chat].reverse().map((c, i) => (
-                <div key={i} style={{ overflowWrap: "anywhere" }}>
-                  <small>{c.platform}</small> <strong>{c.user}</strong> {c.text}
-                </div>
-              ))}
+            {!data.chat.length && (
+              <p>
+                {sim
+                  ? "Im Testmodus sind Chatdienste deaktiviert."
+                  : "Keine Nachrichten"}
+              </p>
+            )}
+            {[...data.chat].reverse().map((c, i) => (
+              <article key={i}>
+                <small>{c.platform}</small> <b>{c.user}</b> {c.text}
+              </article>
+            ))}
+          </section>
+        )}
+        {page === 3 && (
+          <section className="settings">
+            <h3>
+              <Settings />
+              Einstellungen
+            </h3>
+            <div className="line">
+              Farbschema
+              <select
+                aria-label="Farbschema"
+                value={theme}
+                onChange={(e) => {
+                  localStorage.theme = e.target.value;
+                  choose(e.target.value);
+                }}
+              >
+                {["Auto", "Dunkel", "Nacht"].map((t) => (
+                  <option key={t}>{t}</option>
+                ))}
+              </select>
+            </div>
+            <label className="line">
+              Vorschaubilder deaktivieren
+              <input
+                type="checkbox"
+                checked={lite}
+                onChange={(e) => light(e.target.checked)}
+              />
+            </label>
+            <div className="line">
+              Angemeldet als <b>{r}</b>
+            </div>
+            <div className="flex">
+              {admin && (
+                <button onClick={() => blob(true)}>
+                  <Download />
+                  Diagnose exportieren
+                </button>
+              )}
+              <button
+                onClick={() => {
+                  setKey("");
+                  set(undefined);
+                  pick("");
+                  taken("");
+                  navigate(0);
+                }}
+              >
+                <LogOut />
+                Abmelden
+              </button>
             </div>
           </section>
         )}

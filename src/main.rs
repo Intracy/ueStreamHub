@@ -59,6 +59,7 @@ struct Control {
 struct Hub {
     cfg: Arc<Config>,
     ctl: watch::Sender<Control>,
+    input: Arc<Mutex<Option<(u64, Arc<Vec<u8>>)>>>,
     preview: Arc<Mutex<Option<(u64, Arc<Vec<u8>>)>>>,
     chat: Arc<Mutex<std::collections::VecDeque<Value>>>,
     slots: Arc<tokio::sync::Semaphore>,
@@ -95,6 +96,8 @@ async fn status(State(h): State<Hub>, headers: HeaderMap) -> Result<Json<Value>,
     let r = role(&headers)?;
     let mut v = h.dump(&h.ctl.borrow());
     v["chat"] = json!(*h.chat.lock().unwrap());
+    v["direct"] = json!(h.cfg.direct_srt);
+    v["profiles"]=json!(h.cfg.profiles.iter().map(|p|json!({"id":p.name,"width":p.width,"height":p.height,"fps":p.fps,"kbps":p.kbps,"targets":media::targets(&h,p).iter().map(|x|&x.0).collect::<Vec<_>>()})).collect::<Vec<_>>());
     v["role"] = json!(r);
     v["scenes"] = if h.cfg.direct_srt {
         json!([])
@@ -263,6 +266,7 @@ async fn main() {
         })
         .0,
         chat: Default::default(),
+        input: Default::default(),
         preview: Default::default(),
         slots: Arc::new(tokio::sync::Semaphore::new(2)),
         stats: Default::default(),
@@ -277,6 +281,7 @@ async fn main() {
         }
     }
     let app = Router::new()
+        .route("/api/scene-preview", post(obs::preview))
         .route("/api/status", get(status))
         .route("/api/preview/{format}", get(media::preview))
         .route("/api/diagnostic", get(diagnostic))

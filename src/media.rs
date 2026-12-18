@@ -347,6 +347,9 @@ async fn pipeline(h: Hub, p: Profile, blank: Vec<u8>, backup: Vec<Vec<u8>>) {
             _=rx.changed()=>{if rx.borrow().outage{if let Some(task)=reader.take(){task.abort()}good=0;}continue},
             Some((at,data))=frames.recv()=>{
             if state.outage{continue}
+            if h.cfg.profiles[0].name == p.name && (h.cfg.simulation || h.cfg.direct_srt) {
+                *h.input.lock().unwrap() = Some((c.generation, Arc::new(data.clone())));
+            }
             good+=1;retry=0;
             bytes+=data.len();queue.push_back((at,data));
             while bytes>256*1024*1024{bytes-=queue.pop_front().unwrap().1.len();}
@@ -356,6 +359,9 @@ async fn pipeline(h: Hub, p: Profile, blank: Vec<u8>, backup: Vec<Vec<u8>>) {
             }
             if reader.as_ref().is_some_and(|x| x.is_finished()) {
                 reader.take();
+                if h.cfg.profiles[0].name == p.name {
+                    h.input.lock().unwrap().take();
+                }
                 retry = (retry + 1).min(4);
                 next = Instant::now() + Duration::from_secs(1 << retry);
                 good = 0;
@@ -425,6 +431,10 @@ async fn pipeline(h: Hub, p: Profile, blank: Vec<u8>, backup: Vec<Vec<u8>>) {
         for (_, task, key) in outputs {
             task.abort();
             h.stat(&key, json!({"status":"stopped"}));
+        }
+        if h.cfg.profiles[0].name == p.name {
+            h.input.lock().unwrap().take();
+            h.preview.lock().unwrap().take();
         }
         if let Some(task) = reader {
             task.abort()
@@ -532,15 +542,18 @@ pub async fn preview(
         .slots
         .try_acquire()
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
-    let (epoch, data) = h
-        .preview
+    let input = format == "input";
+    if input && (!matches!(r, "OWNER" | "PRODUCER") || !(h.cfg.simulation || h.cfg.direct_srt)) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let (epoch, data) = (if input { &h.input } else { &h.preview })
         .lock()
         .unwrap()
         .clone()
         .ok_or(StatusCode::NOT_FOUND)?;
     let allowed = || {
         let c = h.ctl.borrow();
-        c.armed && !c.privacy && c.generation == epoch
+        c.armed && !c.privacy && c.generation == epoch && (!input || (!c.outage && !c.safe))
     };
     if !allowed() {
         return Err(StatusCode::NOT_FOUND);
@@ -548,7 +561,7 @@ pub async fn preview(
     let mut cmd = ff();
     cmd.args(["-f", "mpegts", "-i", "pipe:0"]);
     let mime = match format.as_str() {
-        "image" => {
+        "input" | "image" => {
             cmd.args(["-frames:v", "1", "-vf", "scale=480:-2", "-f", "mjpeg"]);
             "image/jpeg"
         }

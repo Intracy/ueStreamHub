@@ -3,7 +3,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::{SinkExt, StreamExt};
 use sha2::{Digest, Sha256};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
-async fn rpc(port: u16, scene: Option<&str>) -> Option<String> {
+async fn rpc(port: u16, scene: Option<&str>, shot: bool) -> Option<String> {
     let (mut ws, _) = connect_async(format!("ws://127.0.0.1:{port}")).await.ok()?;
     let hello: Value = serde_json::from_str(ws.next().await?.ok()?.to_text().ok()?).ok()?;
     let mut d = json!({"rpcVersion":1,"eventSubscriptions":0});
@@ -21,20 +21,33 @@ async fn rpc(port: u16, scene: Option<&str>) -> Option<String> {
     if id["op"] != 2 {
         return None;
     }
-    let req = if scene.is_some() {
+    let req = if shot {
+        "GetSourceScreenshot"
+    } else if scene.is_some() {
         "SetCurrentProgramScene"
     } else {
         "GetCurrentProgramScene"
     };
+    let args = if shot {
+        json!({"sourceName":scene,"imageFormat":"jpg","imageWidth":640,"imageCompressionQuality":76})
+    } else {
+        json!({"sceneName":scene})
+    };
     ws.send(Message::text(
-        json!({"op":6,"d":{"requestId":"hub","requestType":req,"requestData":{"sceneName":scene}}})
-            .to_string(),
+        json!({"op":6,"d":{"requestId":"hub","requestType":req,"requestData":args}}).to_string(),
     ))
     .await
     .ok()?;
     let result: Value = serde_json::from_str(ws.next().await?.ok()?.to_text().ok()?).ok()?;
     if result["d"]["requestStatus"]["result"] != true {
         return None;
+    }
+    if shot {
+        return Some(
+            result["d"]["responseData"]["imageData"]
+                .as_str()?
+                .to_owned(),
+        );
     }
     Some(
         scene
@@ -43,7 +56,7 @@ async fn rpc(port: u16, scene: Option<&str>) -> Option<String> {
     )
 }
 pub async fn change(h: &Hub, s: &str) -> bool {
-    tokio::time::timeout(Duration::from_secs(3), rpc(h.cfg.obs_port, Some(s)))
+    tokio::time::timeout(Duration::from_secs(3), rpc(h.cfg.obs_port, Some(s), false))
         .await
         .ok()
         .flatten()
@@ -130,7 +143,7 @@ fn camera_bytes(text: &str) -> Option<u64> {
 }
 pub async fn poll(h: Hub) {
     loop {
-        let scene = tokio::time::timeout(Duration::from_secs(2), rpc(h.cfg.obs_port, None))
+        let scene = tokio::time::timeout(Duration::from_secs(2), rpc(h.cfg.obs_port, None, false))
             .await
             .ok()
             .flatten();
@@ -144,4 +157,50 @@ fn parse_metrics() {
 srt_conns_packets_received{path="camera",state="publish"} 125"#;
     assert_eq!(camera_bytes(sample), Some(320000));
     assert_eq!(metrics(sample)["srt_conns_packets_received"], 125.0);
+}
+
+pub async fn preview(
+    State(h): State<Hub>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<impl axum::response::IntoResponse, Error> {
+    let scene = body["name"].as_str().ok_or(StatusCode::BAD_REQUEST)?;
+    if !matches!(role(&headers)?, "OWNER" | "PRODUCER")
+        || h.cfg.simulation
+        || h.cfg.direct_srt
+        || !h.cfg.scenes.iter().any(|s| s == scene)
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let epoch = h.ctl.borrow().generation;
+    let permitted = || {
+        let c = h.ctl.borrow();
+        !c.privacy && !c.safe && c.generation == epoch
+    };
+    if !permitted() {
+        return Err(StatusCode::CONFLICT);
+    }
+    let _permit = h
+        .slots
+        .try_acquire()
+        .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    let encoded = tokio::time::timeout(
+        Duration::from_secs(3),
+        rpc(h.cfg.obs_port, Some(scene), true),
+    )
+    .await
+    .ok()
+    .flatten()
+    .filter(|_| permitted())
+    .ok_or(StatusCode::BAD_GATEWAY)?;
+    let jpg = STANDARD
+        .decode(encoded.split_once(',').ok_or(StatusCode::BAD_GATEWAY)?.1)
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    Ok((
+        [
+            ("Content-Type", "image/jpeg"),
+            ("Cache-Control", "no-store"),
+        ],
+        jpg,
+    ))
 }

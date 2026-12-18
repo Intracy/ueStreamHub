@@ -4,6 +4,20 @@ Self-hosted IRL-Regie für einen Kameraeingang. **Entwicklungsstand 0.1.0, Labor
 Der Server startet immer im Standby. Die Beispielkonfiguration erzeugt zwei lokale Testausgaben.
 Für einen echten Stream sind separate Anwendungen und eigene Zugangsdaten erforderlich.
 
+## Regie
+
+![Regie im lokalen Testbetrieb](docs/regie.jpg)
+
+Die Bedienung orientiert sich an [ueBroadcast](https://github.com/Intracy/ueBroadcast).
+Im OBS-Betrieb wählen Owner und Producer eine Szene für die grüne Vorschau.
+Erst **TAKE** schaltet die Szene in OBS auf Programm. Der rote Monitor zeigt
+Stichproben des lokalen, verzögerten Ausgangs von Profil 1. Der Szenenname im
+Kopf bezieht sich auf OBS und kann dem Ausgang daher voraus sein.
+In Simulation und direktem SRT-Betrieb zeigt die grüne Vorschau den Eingang
+vor der Verzögerung. Die Mitte zeigt dann die eingestellte Pufferzeit.
+Bilder aktualisieren sich ungefähr alle zwei Sekunden. Bei ausgeschalteten Bildern
+bleibt TAKE verfügbar. Auf dem Smartphone liegt die Navigation am unteren Rand.
+
 ## In fünf Minuten zum lokalen Test (nach Installation der Werkzeuge)
 
 Benötigt werden Rust 1.90 oder neuer, Node 22.12+ mit npm und FFmpeg mit ffprobe,
@@ -128,6 +142,8 @@ cargo test --locked
 cargo build --locked
 python3 tests/smoke.py
 python3 tests/srt.py
+# Optional mit Python-Paket websockets >= 13
+python3 tests/obs_preview.py
 ```
 
 Details zu Architektur, Lücken und Abnahme in [STATUS.md](STATUS.md).
