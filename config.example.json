@@ -1,0 +1,15 @@
+{
+  "simulation": true,
+  "delay": 5,
+  "profiles": [
+    {"name":"wide","width":640,"height":360,"fps":30,"kbps":1200,"encoder":"libx264","targets":["TWITCH_URL","YOUTUBE_URL"]},
+    {"name":"portrait","width":360,"height":640,"fps":30,"kbps":900,"encoder":"libx264","targets":["TIKTOK_URL","INSTAGRAM_URL"]}
+  ],
+  "reserve_mb": 2048,
+  "record_program": false,
+  "record_clean": false,
+  "backup": "",
+  "obs_port": 4455,
+  "scenes": ["IRL Live","Pause","Clips"],
+  "metrics": "http://127.0.0.1:9998/metrics"
+}
